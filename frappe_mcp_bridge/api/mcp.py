@@ -21,7 +21,7 @@ from frappe_mcp_bridge.frappe_mcp_bridge.doctype.mcp_bridge_settings.mcp_bridge_
 	CAPABILITY_FIELDS,
 	get_settings,
 )
-from frappe_mcp_bridge.mcp import approvals, gate, logger, masking, registry
+from frappe_mcp_bridge.mcp import approvals, dry_run_cache, gate, logger, masking, registry
 
 DRY_RUN_SAVEPOINT = "mcp_bridge_dry_run"
 
@@ -230,14 +230,19 @@ def _run(definition, call_params: dict, is_dry_run: bool):
 	# Run the real thing, then throw the transaction away. Validations, links and
 	# naming all behave exactly as they would on a live call.
 	pending = _pending_callbacks()
+	cached: set = set()
 	frappe.db.savepoint(DRY_RUN_SAVEPOINT)
 	try:
-		return definition.handler(**call_params)
+		with dry_run_cache.journal() as cached:
+			return definition.handler(**call_params)
 	finally:
 		frappe.db.rollback(save_point=DRY_RUN_SAVEPOINT)
 		# Rolling back to a savepoint keeps whatever the handler queued for commit time,
 		# such as delete_doc's clean-up job, which would then run on the next commit.
 		_restore_callbacks(pending)
+		# Redis is not in the transaction: drop what the handler cached, or a value
+		# the rollback discarded is still served from the cache (`mcp/dry_run_cache`).
+		dry_run_cache.invalidate(cached)
 
 
 CALLBACK_QUEUES = ("before_commit", "after_commit", "before_rollback", "after_rollback")
