@@ -83,6 +83,10 @@ jobs:
         run: |
           sudo apt update
           sudo apt-get install -y mariadb-client
+          # MariaDB clients from 11.4 on require TLS by default, and ubuntu-latest (26.04)
+          # ships 11.8. The 10.6 service container offers none, so `bench new-site` on
+          # Frappe 15 failed with "SSL is required, but the server does not support it".
+          printf '[client]\nskip-ssl\n' > ~/.my.cnf
 
       - name: Set up bench
         run: |
@@ -98,6 +102,9 @@ jobs:
           bench setup requirements --dev
           bench new-site --db-root-password root --admin-password admin test_site
           bench --site test_site install-app frappe_mcp_bridge
+          # A new site opens every /app page on the setup wizard, so the browser tests
+          # never reached AI Chat. Frappe's own UI tests complete it the same way.
+          bench --site test_site execute frappe.utils.install.complete_setup_wizard
         env:
           CI: 'Yes'
 
